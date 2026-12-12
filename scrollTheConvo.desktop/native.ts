@@ -6,10 +6,14 @@
 
 import * as electron from "electron";
 import { app, BrowserWindow, clipboard, dialog, IpcMainInvokeEvent, nativeImage, Rectangle, shell } from "electron";
-import { mkdir, writeFile } from "fs/promises";
+import { createWriteStream } from "fs";
+import { mkdir, rm, writeFile } from "fs/promises";
 import { basename, join } from "path";
+import { Readable } from "stream";
+import { pipeline } from "stream/promises";
 
-const DISCORD_HOST = /(^|\.)(discordapp\.com|discordapp\.net|discord\.com)$/;
+import { isDiscordUrl } from "./hosts";
+
 // Only files this plugin wrote may be opened, so the renderer can't launch arbitrary paths
 const saved = new Set<string>();
 
@@ -54,40 +58,42 @@ export async function openFile(_: IpcMainInvokeEvent, path: string) {
 }
 
 async function download(url: string) {
-    const u = new URL(url);
-    if (u.protocol !== "https:" || !DISCORD_HOST.test(u.hostname)) throw new Error("not a Discord URL");
-    const res = await fetch(u);
-    if (!res.ok) throw new Error(String(res.status));
-    return { data: Buffer.from(await res.arrayBuffer()), type: res.headers.get("content-type") ?? "application/octet-stream" };
+    if (!isDiscordUrl(url)) throw new Error("not a Discord URL");
+    const res = await fetch(url);
+    if (!res.ok || !res.body) throw new Error(String(res.status));
+    return res;
 }
 
 // Downloads Discord CDN media next to an HTML export so it keeps working after the signed URLs expire
-export async function saveAssets(_: IpcMainInvokeEvent, folder: string, dirName: string, assets: { url: string; file: string; }[], sub = "") {
+export async function saveAsset(_: IpcMainInvokeEvent, folder: string, dirName: string, asset: { url: string; file: string; }, sub = "") {
     const dir = join(baseDir(folder, sub), basename(dirName));
     await mkdir(dir, { recursive: true });
-    let failed = 0;
-    for (const { url, file } of assets) {
-        try {
-            await writeFile(join(dir, basename(file)), (await download(url)).data);
-        } catch {
-            failed++;
-        }
+    const path = join(dir, basename(asset.file));
+    try {
+        // Streamed to disk, so big videos never sit in memory whole
+        await pipeline(Readable.fromWeb((await download(asset.url)).body as any), createWriteStream(path));
+        return true;
+    } catch {
+        await rm(path, { force: true }); // no half-written file; the page falls back to the online link
+        return false;
     }
-    return failed;
 }
 
 const MAX_EMBED = 25 * 1024 * 1024;
 
-// Media as data: URIs for single-file HTML exports; null (keep the online link) on failure or for files over 25 MB
-export async function fetchAssets(_: IpcMainInvokeEvent, urls: string[]) {
-    const out: (string | null)[] = [];
-    for (const url of urls) {
-        try {
-            const { data, type } = await download(url);
-            out.push(data.length > MAX_EMBED ? null : `data:${type};base64,${data.toString("base64")}`);
-        } catch {
-            out.push(null);
+// Media as a data: URI for single-file HTML exports; null (keep the online link) on failure or for files over 25 MB
+export async function fetchAsset(_: IpcMainInvokeEvent, url: string) {
+    try {
+        const res = await download(url);
+        // Check the announced size first, so huge files aren't downloaded just to be dropped
+        if (Number(res.headers.get("content-length")) > MAX_EMBED) {
+            await res.body!.cancel();
+            return null;
         }
+        const data = Buffer.from(await res.arrayBuffer());
+        const type = res.headers.get("content-type") ?? "application/octet-stream";
+        return data.length > MAX_EMBED ? null : `data:${type};base64,${data.toString("base64")}`;
+    } catch {
+        return null;
     }
-    return out;
 }

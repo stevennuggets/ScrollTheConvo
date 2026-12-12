@@ -1,5 +1,6 @@
-// Run: node markdown.test.mjs
+// Run: node test.mjs
 import assert from "node:assert/strict";
+import { isDiscordUrl } from "./scrollTheConvo.desktop/hosts.ts";
 import { markdown } from "./scrollTheConvo.desktop/markdown.ts";
 
 const tok = raw => raw === "<@1>" ? '<span class="mention">@a_b_c</span>' : null;
@@ -19,3 +20,11 @@ assert.equal(md("||secret||"), "<span class=\"spoiler\" onclick=\"this.classList
 assert.equal(md("<script>&"), "&#60;script&#62;&#38;");
 assert.equal(md("snake_case_name 2*3*4"), "snake_case_name 2<i>3</i>4");
 console.log("markdown ok");
+
+// Media downloads run with full file access, so only Discord's own HTTPS hosts may pass
+assert.ok(isDiscordUrl("https://cdn.discordapp.com/attachments/1/2/a.png"));
+assert.ok(isDiscordUrl("https://media.discordapp.net/stickers/1.png"));
+assert.ok(!isDiscordUrl("https://evildiscord.com/a.png"));
+assert.ok(!isDiscordUrl("https://cdn.discordapp.com.evil.net/a.png"));
+assert.ok(!isDiscordUrl("http://cdn.discordapp.com/a.png"));
+console.log("hosts ok");

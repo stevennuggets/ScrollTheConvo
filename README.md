@@ -32,6 +32,28 @@ Files are saved to your Pictures folder unless you choose another one.
 
 ## Install
 
+### Automatic (Windows, macOS, Linux)
+
+Needs [git](https://git-scm.com) and [Node.js 18+](https://nodejs.org). **Close Vesktop first.**
+
+Linux / macOS:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/stevennuggets/ScrollTheConvo/main/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/stevennuggets/ScrollTheConvo/main/install.ps1 | iex
+```
+
+The installer clones and builds Vencord in `~/Vencord` with the latest release of the plugin, then points Vesktop at that build and enables the plugin (backing up Vesktop's settings as `.bak`). Run it again to update. Use `--dir <folder>` for another location, e.g. `sh install.sh --dir ~/src/Vencord` from a clone of this repo.
+
+For the Discord desktop app instead of Vesktop, run `npx pnpm@10 inject` in the Vencord folder afterwards.
+
+### Manual
+
 The plugin needs a Vencord build from source, since it uses a native (Electron main process) part. It only works in the desktop app (Vesktop, or Discord desktop with Vencord), not in the browser extension.
 
 ```sh
@@ -57,7 +79,7 @@ Copy the folder rather than symlinking it: Vencord's import aliases don't resolv
 ## Tests
 
 ```sh
-node markdown.test.mjs
+node test.mjs
 ```
 
 Covers the Discord markdown to HTML converter used by HTML exports (needs Node 22.6+ for TypeScript type stripping).
