@@ -2,7 +2,25 @@
 
 A [Vencord](https://github.com/Vendicated/Vencord) / [Vesktop](https://github.com/Vencord/Vesktop) plugin that screenshots a range of Discord messages, from one message to another, even when the range is longer than the screen.
 
-Press the hotkey, click the first message, click the last one. A see-through white box shows what's selected.
+Press the hotkey, click the first message, click the last one. A see-through box shows what's selected, and a progress bar shows capturing, encoding and downloads (Esc cancels).
+
+## Demo
+
+Selecting a range of messages:
+
+![Selecting messages with the hotkey](docs/screenshotting.gif)
+
+The result as a scrolling video:
+
+![Video result scrolling through the selection](docs/result.gif)
+
+The same selection as one stitched PNG:
+
+<img src="docs/image-result.png" alt="Stitched PNG of the whole selection" width="420">
+
+Settings:
+
+![Plugin settings](docs/settings.gif)
 
 ## Formats
 
@@ -31,7 +49,10 @@ Copy the folder rather than symlinking it: Vencord's import aliases don't resolv
 
 ## Settings
 
-Hotkey (key recorder), format, save folder, clipboard copy, padding around the selection, selection animations, plus video and HTML options that only appear when those formats are selected.
+- Hotkey (key recorder), format, save folder, clipboard copy, padding around the selection.
+- Selection box: animations, fill and border colors (with presets for dark and light themes), opacity, border width and corner roundness.
+- Video (shown for WebM/MP4): codec, encoder, bitrate, frame rate, keyframe spacing, scroll speed.
+- HTML (shown for HTML): where media is kept, and an optional "Discord HTML exports" subfolder.
 
 ## Tests
 
