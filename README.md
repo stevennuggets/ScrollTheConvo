@@ -1,0 +1,51 @@
+# ScrollTheConvo
+
+A [Vencord](https://github.com/Vendicated/Vencord) / [Vesktop](https://github.com/Vencord/Vesktop) plugin that screenshots a range of Discord messages, from one message to another, even when the range is longer than the screen.
+
+Press the hotkey, click the first message, click the last one. A see-through white box shows what's selected.
+
+## Formats
+
+- **PNG / JPG**: one tall image, stitched from scrolling captures. Can also be copied to the clipboard.
+- **WebM / MP4**: a video that scrolls through the selection. Encoded with WebCodecs, so files have a proper length and seek index. Codec (VP9, VP8, AV1, H.264, HEVC), encoder (GPU or CPU), bitrate, frame rate, keyframe spacing and scroll speed are configurable.
+- **HTML (experimental)**: a Discord-style page in the spirit of [DiscordChatExporter](https://github.com/Tyrrrz/DiscordChatExporter). Links and mentions are clickable, videos play, and it renders Discord markdown, replies, reactions, polls and poll results, stickers, embeds, and system messages (joins, pins, boosts, calls…). Media can be downloaded next to the page, embedded in it, or left as online links.
+
+Files are saved to your Pictures folder unless you choose another one.
+
+## Install
+
+The plugin needs a Vencord build from source, since it uses a native (Electron main process) part. It only works in the desktop app (Vesktop, or Discord desktop with Vencord), not in the browser extension.
+
+```sh
+git clone https://github.com/Vendicated/Vencord
+cd Vencord
+pnpm install
+mkdir -p src/userplugins
+cp -r /path/to/ScrollTheConvo/scrollTheConvo.desktop src/userplugins/
+pnpm build
+```
+
+In Vesktop, open **Settings → Vesktop Settings → Vencord Location**, pick `Vencord/dist`, and restart. Then enable **ScrollTheConvo** in **Settings → Vencord → Plugins**.
+
+Copy the folder rather than symlinking it: Vencord's import aliases don't resolve through a symlink.
+
+## Settings
+
+Hotkey (key recorder), format, save folder, clipboard copy, padding around the selection, selection animations, plus video and HTML options that only appear when those formats are selected.
+
+## Tests
+
+```sh
+node markdown.test.mjs
+```
+
+Covers the Discord markdown to HTML converter used by HTML exports (needs Node 22.6+ for TypeScript type stripping).
+
+## Credits
+
+- System message wording and icons adapted from [DiscordChatExporter](https://github.com/Tyrrrz/DiscordChatExporter) (MIT, © Oleksii Holub).
+- [webm-muxer](https://github.com/Vanilagy/webm-muxer) and [mp4-muxer](https://github.com/Vanilagy/mp4-muxer) (MIT, © Vanilagy) are vendored in `scrollTheConvo.desktop/vendor/`.
+
+## License
+
+GPL-3.0-or-later, like Vencord.

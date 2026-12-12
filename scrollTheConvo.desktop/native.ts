@@ -1,0 +1,93 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+import * as electron from "electron";
+import { app, BrowserWindow, clipboard, dialog, IpcMainInvokeEvent, nativeImage, Rectangle, shell } from "electron";
+import { mkdir, writeFile } from "fs/promises";
+import { basename, join } from "path";
+
+const DISCORD_HOST = /(^|\.)(discordapp\.com|discordapp\.net|discord\.com)$/;
+// Only files this plugin wrote may be opened, so the renderer can't launch arbitrary paths
+const saved = new Set<string>();
+
+// rect is in CSS pixels; capturePage wants window pixels, which differ when Discord is zoomed
+export async function capture(e: IpcMainInvokeEvent, rect: Rectangle, cssWidth: number) {
+    const k = BrowserWindow.fromWebContents(e.sender)!.getContentBounds().width / cssWidth;
+    const x = Math.round(rect.x * k), y = Math.round(rect.y * k);
+    const img = await e.sender.capturePage({
+        x, y,
+        width: Math.round((rect.x + rect.width) * k) - x,
+        height: Math.round((rect.y + rect.height) * k) - y
+    });
+    return new Uint8Array(img.toPNG());
+}
+
+export function copyImage(_: IpcMainInvokeEvent, png: Uint8Array<ArrayBuffer>) {
+    // Newer Electron (Vesktop) replaced writeImage with the web-style ClipboardItem API
+    const { ClipboardItem } = electron as any;
+    if (ClipboardItem) (clipboard as any).write([new ClipboardItem({ "image/png": new Blob([png], { type: "image/png" }) })]);
+    else clipboard.writeImage(nativeImage.createFromBuffer(Buffer.from(png)));
+}
+
+export async function chooseFolder() {
+    const r = await dialog.showOpenDialog({ properties: ["openDirectory", "createDirectory"] });
+    return r.canceled ? null : r.filePaths[0];
+}
+
+// sub: optional single subfolder name (basename'd so it can't escape the save folder)
+const baseDir = (folder: string, sub = "") => join(folder || app.getPath("pictures"), basename(sub));
+
+export async function save(_: IpcMainInvokeEvent, folder: string, name: string, data: Uint8Array | string, sub = "") {
+    const dir = baseDir(folder, sub);
+    await mkdir(dir, { recursive: true });
+    const path = join(dir, basename(name));
+    await writeFile(path, data);
+    saved.add(path);
+    return path;
+}
+
+export async function openFile(_: IpcMainInvokeEvent, path: string) {
+    if (saved.has(path)) await shell.openPath(path);
+}
+
+async function download(url: string) {
+    const u = new URL(url);
+    if (u.protocol !== "https:" || !DISCORD_HOST.test(u.hostname)) throw new Error("not a Discord URL");
+    const res = await fetch(u);
+    if (!res.ok) throw new Error(String(res.status));
+    return { data: Buffer.from(await res.arrayBuffer()), type: res.headers.get("content-type") ?? "application/octet-stream" };
+}
+
+// Downloads Discord CDN media next to an HTML export so it keeps working after the signed URLs expire
+export async function saveAssets(_: IpcMainInvokeEvent, folder: string, dirName: string, assets: { url: string; file: string; }[], sub = "") {
+    const dir = join(baseDir(folder, sub), basename(dirName));
+    await mkdir(dir, { recursive: true });
+    let failed = 0;
+    for (const { url, file } of assets) {
+        try {
+            await writeFile(join(dir, basename(file)), (await download(url)).data);
+        } catch {
+            failed++;
+        }
+    }
+    return failed;
+}
+
+const MAX_EMBED = 25 * 1024 * 1024;
+
+// Media as data: URIs for single-file HTML exports; null (keep the online link) on failure or for files over 25 MB
+export async function fetchAssets(_: IpcMainInvokeEvent, urls: string[]) {
+    const out: (string | null)[] = [];
+    for (const url of urls) {
+        try {
+            const { data, type } = await download(url);
+            out.push(data.length > MAX_EMBED ? null : `data:${type};base64,${data.toString("base64")}`);
+        } catch {
+            out.push(null);
+        }
+    }
+    return out;
+}
