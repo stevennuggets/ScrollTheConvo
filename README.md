@@ -8,19 +8,19 @@ Press the hotkey, click the first message, click the last one. A see-through box
 
 Selecting a range of messages:
 
-![Selecting messages with the hotkey](docs/screenshotting.gif)
+<img src="docs/screenshotting.gif" alt="Selecting messages with the hotkey" width="600">
 
 The result as a scrolling video:
 
-![Video result scrolling through the selection](docs/result.gif)
+<img src="docs/result.gif" alt="Video result scrolling through the selection" width="600">
 
 The same selection as one stitched PNG:
 
-<img src="docs/image-result.png" alt="Stitched PNG of the whole selection" width="420">
+<img src="docs/image-result.png" alt="Stitched PNG of the whole selection" width="300">
 
 Settings:
 
-![Plugin settings](docs/settings.gif)
+<img src="docs/settings.gif" alt="Plugin settings" width="420">
 
 ## Formats
 
