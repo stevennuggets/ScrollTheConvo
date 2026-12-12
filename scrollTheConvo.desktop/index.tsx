@@ -192,10 +192,90 @@ const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         description: "Smoothly animate the selection box when hovering and selecting messages",
         default: true
+    },
+    boxColor: {
+        type: OptionType.STRING,
+        description: "Selection box fill color",
+        default: "#ffffff",
+        hidden: true
+    },
+    boxBorderColor: {
+        type: OptionType.STRING,
+        description: "Selection box border color",
+        default: "#ffffff",
+        hidden: true
+    },
+    boxColors: {
+        type: OptionType.COMPONENT,
+        component: () => {
+            const store = settings.use(["boxColor", "boxBorderColor", "boxOpacity", "boxBorderOpacity", "boxBorderWidth", "boxRadius"]);
+            const preset = (fill: string, border: string) => () => {
+                settings.store.boxColor = fill;
+                settings.store.boxBorderColor = border;
+            };
+            return (
+                <SettingsSection name="Selection box colors" id="boxColors" description="Pick colors that stand out on your Discord theme">
+                    <div style={{ display: "flex", gap: 16, alignItems: "center", flexWrap: "wrap" }}>
+                        <label style={{ display: "flex", gap: 6, alignItems: "center", color: "var(--text-normal)" }}>
+                            Fill <input type="color" value={store.boxColor} onChange={e => settings.store.boxColor = e.currentTarget.value} />
+                        </label>
+                        <label style={{ display: "flex", gap: 6, alignItems: "center", color: "var(--text-normal)" }}>
+                            Border <input type="color" value={store.boxBorderColor} onChange={e => settings.store.boxBorderColor = e.currentTarget.value} />
+                        </label>
+                        <Button size="small" variant="secondary" onClick={preset("#ffffff", "#ffffff")}>White (dark themes)</Button>
+                        <Button size="small" variant="secondary" onClick={preset("#000000", "#000000")}>Black (light themes)</Button>
+                        <Button size="small" variant="secondary" onClick={preset("#5865f2", "#5865f2")}>Blurple</Button>
+                    </div>
+                    <div style={{ marginTop: 10, height: 40, ...boxStyle(store) }} aria-label="Selection box preview" />
+                </SettingsSection>
+            );
+        }
+    },
+    boxOpacity: {
+        type: OptionType.SLIDER,
+        description: "Selection box fill opacity (%)",
+        markers: [0, 10, 20, 30, 40, 50, 60, 80, 100],
+        default: 20,
+        stickToMarkers: true
+    },
+    boxBorderOpacity: {
+        type: OptionType.SLIDER,
+        description: "Selection box border opacity (%)",
+        markers: [0, 25, 50, 70, 85, 100],
+        default: 70,
+        stickToMarkers: true
+    },
+    boxBorderWidth: {
+        type: OptionType.SLIDER,
+        description: "Selection box border width (px)",
+        markers: [0, 1, 2, 3, 4, 6, 8],
+        default: 2,
+        stickToMarkers: true
+    },
+    boxRadius: {
+        type: OptionType.SLIDER,
+        description: "Selection box corner roundness (px)",
+        markers: [0, 2, 4, 8, 12, 16],
+        default: 4,
+        stickToMarkers: true
     }
 });
 
 const EASE = "180ms cubic-bezier(0.2, 0, 0, 1)";
+
+// #rrggbb (what <input type="color"> stores) + opacity in % -> rgba()
+const rgba = (hex: string, percent: number) => {
+    const n = parseInt(hex.slice(1), 16) || 0;
+    return `rgba(${n >> 16 & 255}, ${n >> 8 & 255}, ${n & 255}, ${percent / 100})`;
+};
+function boxStyle(s: Pick<typeof settings.store, "boxColor" | "boxBorderColor" | "boxOpacity" | "boxBorderOpacity" | "boxBorderWidth" | "boxRadius">, fillBoost = 0) {
+    return {
+        background: rgba(s.boxColor, Math.min(100, s.boxOpacity + fillBoost)),
+        border: `${s.boxBorderWidth}px solid ${rgba(s.boxBorderColor, s.boxBorderOpacity)}`,
+        borderRadius: `${s.boxRadius}px`,
+        boxSizing: "border-box" as const
+    };
+}
 
 let selecting = false;
 let start: HTMLElement | null = null;
@@ -280,10 +360,7 @@ function begin() {
         opacity: "0",
         pointerEvents: "none",
         zIndex: "10000",
-        background: "rgba(255, 255, 255, 0.2)",
-        border: "2px solid rgba(255, 255, 255, 0.7)",
-        borderRadius: "4px",
-        boxSizing: "border-box"
+        ...boxStyle(settings.store)
     });
     hint = document.createElement("div");
     Object.assign(hint.style, {
@@ -343,7 +420,7 @@ const onClick = (e: MouseEvent) => {
         start = li;
         drawBox();
         if (settings.store.animations)
-            box?.animate([{ background: "rgba(255, 255, 255, 0.45)" }, { background: "rgba(255, 255, 255, 0.2)" }], { duration: 350, easing: "ease-out" });
+            box?.animate([{ background: boxStyle(settings.store, 25).background }, { background: boxStyle(settings.store).background }], { duration: 350, easing: "ease-out" });
         if (hint) hint.textContent = "Now click the last message (Esc to cancel)";
         return;
     }
