@@ -86,7 +86,7 @@ if (existsSync(join(vencordDir, ".git"))) {
 step("Installing Vencord's dependencies (this can take a minute)");
 pnpm(["install", "--frozen-lockfile"]);
 
-// --- plugin: from this checkout when run inside the repo, else the latest release tag
+// --- plugin: from this checkout when run inside the repo, else the latest release tag (main if there are none)
 step("Adding the ScrollTheConvo plugin");
 const here = dirname(fileURLToPath(import.meta.url));
 let source = join(here, PLUGIN);

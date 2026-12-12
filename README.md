@@ -48,7 +48,7 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/stevennuggets/ScrollTheConvo/main/install.ps1 | iex
 ```
 
-The installer clones and builds Vencord in `~/Vencord` with the latest release of the plugin, then points Vesktop at that build and enables the plugin (backing up Vesktop's settings as `.bak`). Run it again to update. Use `--dir <folder>` for another location, e.g. `sh install.sh --dir ~/src/Vencord` from a clone of this repo.
+The installer clones and builds Vencord in `~/Vencord` with the latest version of the plugin (the newest release, or `main` if there is none), then points Vesktop at that build and enables the plugin (backing up Vesktop's settings as `.bak`). Run it again to update. Use `--dir <folder>` for another location, e.g. `sh install.sh --dir ~/src/Vencord` from a clone of this repo.
 
 For the Discord desktop app instead of Vesktop, run `npx pnpm@10 inject` in the Vencord folder afterwards.
 
