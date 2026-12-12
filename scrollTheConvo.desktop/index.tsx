@@ -299,6 +299,34 @@ function scrollerOf(el: HTMLElement) {
 
 let aborted = false;
 
+let bar: HTMLDivElement | null = null;
+// fraction undefined = step without measurable progress
+function showProgress(label: string, fraction?: number) {
+    if (!bar) {
+        bar = document.createElement("div");
+        bar.setAttribute("role", "progressbar");
+        Object.assign(bar.style, {
+            position: "fixed", top: "12px", left: "50%", transform: "translateX(-50%)", zIndex: "10001",
+            pointerEvents: "none", minWidth: "260px", padding: "8px 12px", borderRadius: "6px",
+            background: "var(--background-floating, #111214)", color: "var(--text-normal, #dbdee1)", fontSize: "14px"
+        });
+        bar.innerHTML = '<div></div><div style="height:4px;margin-top:6px;border-radius:2px;background:#ffffff26;overflow:hidden"><div style="height:100%;width:0;background:#5865f2;transition:width .15s"></div></div>';
+        document.body.append(bar);
+    }
+    const pct = fraction === undefined ? undefined : Math.round(Math.min(1, fraction) * 100);
+    bar.setAttribute("aria-label", label);
+    if (pct === undefined) bar.removeAttribute("aria-valuenow");
+    else bar.setAttribute("aria-valuenow", String(pct));
+    bar.firstElementChild!.textContent = `${label}${pct === undefined ? "" : ` ${pct}%`}  (Esc to cancel)`;
+    const fill = bar.lastElementChild!.firstElementChild as HTMLDivElement;
+    fill.style.width = `${pct ?? 100}%`;
+    fill.style.opacity = pct === undefined ? "0.5" : "1";
+}
+function hideProgress() {
+    bar?.remove();
+    bar = null;
+}
+
 const withTimeout = <T,>(p: Promise<T>, ms: number, what: string) => Promise.race([
     p,
     new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`${what} timed out`)), ms))
@@ -431,7 +459,7 @@ const onClick = (e: MouseEvent) => {
     run(a, b).catch(err => {
         console.error("[ScrollTheConvo]", err);
         showToast({ text: `Screenshot failed: ${err.message ?? err}`, variant: "critical" });
-    });
+    }).finally(hideProgress);
 };
 
 const channelOf = (li: HTMLElement) => li.id.split("-")[2];
@@ -440,6 +468,7 @@ const messageOf = (li: HTMLElement) => li.id.split("-")[3];
 async function run(first: HTMLElement, last: HTMLElement) {
     const { format, folder } = settings.store;
     const name = `discord-${channelOf(first)}-${new Date().toISOString().replace(/[:.]/g, "-")}`;
+    aborted = false;
 
     if (format === "html") {
         const { htmlMedia, htmlSubfolder } = settings.store;
@@ -449,13 +478,19 @@ async function run(first: HTMLElement, last: HTMLElement) {
         const { assets } = built;
         let { html } = built;
         let failed = 0;
-        if (htmlMedia === "folder") {
-            failed = await Native.saveAssets(folder, `${name}_files`, assets, sub);
-        } else {
-            const embedded = htmlMedia === "embed" ? await Native.fetchAssets(assets.map(a => a.url)) : [];
-            failed = htmlMedia === "embed" ? embedded.filter(d => !d).length : 0;
+        // One asset per IPC call so the progress bar can move
+        const embedded: (string | null)[] = [];
+        if (htmlMedia !== "online") for (const [i, a] of assets.entries()) {
+            if (aborted) throw new Error("Cancelled");
+            showProgress(`Downloading media (${i + 1}/${assets.length})`, i / assets.length);
+            if (htmlMedia === "folder") failed += await Native.saveAssets(folder, `${name}_files`, [a], sub);
+            else embedded.push((await Native.fetchAssets([a.url]))[0]);
+        }
+        if (htmlMedia !== "folder") {
+            failed = embedded.filter(d => !d).length;
             assets.forEach((a, i) => html = html.split(a.ref).join(esc(embedded[i] ?? a.url)));
         }
+        showProgress("Saving");
         const path = await Native.save(folder, `${name}.html`, html, sub);
         notifySaved(path, failed ? ` (${failed} media kept as online links)` : "");
         return;
@@ -467,6 +502,7 @@ async function run(first: HTMLElement, last: HTMLElement) {
     if (!saveFile && !copy) throw new Error("Saving and copying to clipboard are both turned off in the settings");
 
     const { canvas, frameHeight } = await stitch(first, last);
+    if (!isVideo) showProgress("Encoding image");
     const blob = isVideo
         ? await toVideo(canvas, frameHeight, format)
         : await new Promise<Blob | null>(r => canvas.toBlob(r, format === "jpg" ? "image/jpeg" : "image/png", 0.92));
@@ -479,6 +515,7 @@ async function run(first: HTMLElement, last: HTMLElement) {
         await Native.copyImage(new Uint8Array(await png.arrayBuffer()));
     }
     if (saveFile) {
+        showProgress("Saving");
         const path = await Native.save(folder, `${name}.${format}`, new Uint8Array(await blob.arrayBuffer()));
         notifySaved(path, copy ? " (copied to clipboard)" : "");
     } else {
@@ -497,7 +534,6 @@ async function stitch(first: HTMLElement, last: HTMLElement) {
     // Transparent shield so hover highlights and message toolbars don't end up in the capture
     const shield = document.createElement("div");
     Object.assign(shield.style, { position: "fixed", inset: "0", zIndex: "10000", cursor: "progress" });
-    aborted = false;
     document.body.appendChild(shield);
     // Hide scroll events from Discord so it doesn't load or drop messages (shifting the list) while we scroll
     const blockScroll = (e: Event) => e.target === scroller && e.stopImmediatePropagation();
@@ -537,12 +573,20 @@ async function stitch(first: HTMLElement, last: HTMLElement) {
             misses = 0;
             const offset = Math.max(0, measured);
             const h = Math.min(clear.height - offset, total - y);
+            showProgress("Capturing", y / total);
+            // Keep the progress bar out of the screenshot if it overlaps the captured area
+            const r = bar!.getBoundingClientRect();
+            const overlaps = r.bottom > clear.top + offset && r.top < clear.top + offset + h && r.right > left && r.left < left + width;
+            if (overlaps) {
+                bar!.style.visibility = "hidden";
+                await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+            }
             const png = await withTimeout(Native.capture({
                 x: left,
                 y: clear.top + offset,
                 width,
                 height: Math.round(h)
-            }, window.innerWidth), 5000, "Screen capture");
+            }, window.innerWidth), 5000, "Screen capture").finally(() => bar && (bar.style.visibility = ""));
             chunks.push(await createImageBitmap(new Blob([png])));
             y += Math.round(h);
         }
@@ -633,6 +677,11 @@ async function toVideo(src: HTMLCanvasElement, frameHeight: number, format: "web
 
     for (let i = 0; i < frames; i++) {
         if (failure) throw failure;
+        if (i % 10 === 0) {
+            if (aborted) throw new Error("Cancelled");
+            showProgress(`Encoding ${format.toUpperCase()}`, i / frames);
+            await sleep(0); // let the progress bar repaint
+        }
         ctx.drawImage(src, 0, -travel * Math.min(1, Math.max(0, (i - hold) / scrollFrames)));
         const frame = new VideoFrame(c, { timestamp: Math.round(i * 1e6 / fps), duration: Math.round(1e6 / fps) });
         encoder.encode(frame, { keyFrame: i % keyEvery === 0 });
