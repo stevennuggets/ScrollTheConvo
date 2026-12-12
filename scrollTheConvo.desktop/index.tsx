@@ -437,6 +437,14 @@ const onMouseMove = (e: MouseEvent) => {
 
 const onScroll = () => selecting && drawBox(false);
 
+// fadeOut: the final pulse also fades the box away, and stays faded until it's removed
+const pulse = (fadeOut = false) => settings.store.animations
+    ? box?.animate([
+        { background: boxStyle(settings.store, 25).background, opacity: 1 },
+        { background: boxStyle(settings.store).background, opacity: fadeOut ? 0 : 1 }
+    ], { duration: 350, easing: "ease-out", fill: fadeOut ? "forwards" : "none" })
+    : undefined;
+
 const onClick = (e: MouseEvent) => {
     if (!selecting) return;
     const li = (e.target as Element).closest?.<HTMLElement>(MESSAGE);
@@ -447,16 +455,21 @@ const onClick = (e: MouseEvent) => {
     if (!start?.isConnected || channelOf(start) !== channelOf(li)) {
         start = li;
         drawBox();
-        if (settings.store.animations)
-            box?.animate([{ background: boxStyle(settings.store, 25).background }, { background: boxStyle(settings.store).background }], { duration: 350, easing: "ease-out" });
+        pulse();
         if (hint) hint.textContent = "Now click the last message (Esc to cancel)";
         return;
     }
 
     let [a, b] = [start, li];
     if (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_PRECEDING) [a, b] = [b, a];
-    end();
-    run(a, b).catch(err => {
+    hovered = li;
+    drawBox();
+    selecting = false; // ignore input during the pulse
+    // The box must be gone before capturing, so the pulse finishes first
+    (pulse(true)?.finished ?? Promise.resolve()).catch(() => { }).then(() => {
+        end();
+        return run(a, b);
+    }).catch(err => {
         console.error("[ScrollTheConvo]", err);
         showToast({ text: `Screenshot failed: ${err.message ?? err}`, variant: "critical" });
     }).finally(hideProgress);
