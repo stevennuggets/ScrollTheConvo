@@ -32,7 +32,9 @@ Files are saved to your Pictures folder unless you choose another one.
 
 ## Install
 
-### Automatic (Windows, macOS, Linux)
+### Automatic (experimental; Windows, macOS, Linux)
+
+> **Experimental:** the installer has only been tested on Linux so far. If it fails on your system, use the manual steps below and [open an issue](https://github.com/stevennuggets/ScrollTheConvo/issues).
 
 Needs [git](https://git-scm.com) and [Node.js 18+](https://nodejs.org). **Close Vesktop first.**
 

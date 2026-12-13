@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// ScrollTheConvo installer for Windows, macOS and Linux.
+// ScrollTheConvo installer for Windows, macOS and Linux (experimental, only tested on Linux).
 // Builds Vencord from source with the plugin and points Vesktop at the build.
 // Usage: node install.mjs [--dir <path to Vencord checkout>] [--yes]
 
@@ -70,7 +70,7 @@ const [major] = process.versions.node.split(".").map(Number);
 if (major < 18) fail(`Node.js 18 or newer is needed (you have ${process.version}). Get it from https://nodejs.org`);
 if (spawnSync("git", ["--version"]).status !== 0) fail("git is needed. Get it from https://git-scm.com");
 
-console.log(`ScrollTheConvo installer\nVencord will be built in: ${vencordDir}`);
+console.log(`ScrollTheConvo installer (experimental)\nVencord will be built in: ${vencordDir}`);
 
 // --- Vencord source
 if (existsSync(join(vencordDir, ".git"))) {
