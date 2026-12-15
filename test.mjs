@@ -32,7 +32,7 @@ assert.ok(!isDiscordUrl("http://cdn.discordapp.com/a.png"));
 console.log("hosts ok");
 
 // Runs the built plugin against a fake Discord: pick two messages, look at what reaches the native library
-async function capture(messages, from, to, values = {}) {
+async function capture(messages, from, to, values = {}, allowed = true) {
     const actions = {}, notes = [], calls = [];
     let job;
     const phoenix = {
@@ -62,8 +62,10 @@ async function capture(messages, from, to, values = {}) {
             }
         }
     };
+    if (!allowed) delete phoenix.native;
     vm.runInNewContext(readFileSync("dist/scroll-the-convo.js", "utf8"), { phoenix });
     actions["Capture from here"].onPress({ channelId: "5", messageId: from });
+    if (!allowed) return { notes, calls };
     assert.ok(actions["Capture to here"].visible({ channelId: "5" }));
     assert.ok(!actions["Capture to here"].visible({ channelId: "9" }));
     await actions["Capture to here"].onPress({ channelId: "5", messageId: to });
@@ -100,4 +102,8 @@ assert.match(notes.at(-1).body, /Saved to \/pictures\/x$/);
 // Images load everything online, so there's nothing to download
 assert.ok((await capture(rich, "1", "6")).job.split("\n")[3] === "");
 assert.match((await capture(Array.from({ length: 1200 }, (_, i) => message(i + 1)), "1", "1200")).notes.at(-1).body, /more than 1000/);
+// Without native code it says what to do before anything is picked or fetched
+const refused = await capture(rich, "1", "6", {}, false);
+assert.match(refused.notes[0].body, /Restart Discord/);
+assert.equal(refused.calls.length, 0);
 console.log("plugin ok");

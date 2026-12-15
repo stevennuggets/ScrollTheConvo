@@ -11,6 +11,8 @@ declare const LIBRARY_URL: string;
 declare const LIBRARY_SHA256: string;
 
 const MAX_MESSAGES = 1000;
+// Sunbird asks once per run, and its "+ URL" install closes that question before anyone can answer it
+const NEEDS_NATIVE = 'Restart Discord and pick "Allow Native Code" when Sunbird asks. Files can\'t be saved without it';
 
 const settings = phoenix.settings.define({
     format: {
@@ -78,7 +80,7 @@ async function fetchMessages(channelId: string, first: bigint, last: bigint) {
 }
 
 async function capture(channelId: string, a: string, b: string) {
-    if (!phoenix.native) throw new Error("Allow native code for this plugin first, it's needed to save files");
+    if (!phoenix.native) throw new Error(NEEDS_NATIVE);
     const library = await phoenix.native.load(LIBRARY_URL, LIBRARY_SHA256);
 
     const [first, last] = [BigInt(a), BigInt(b)].sort((x, y) => x < y ? -1 : 1);
@@ -115,6 +117,10 @@ phoenix.ui.addMessageAction({
     onPress(ctx) {
         const channelId = ctx.message?.channel_id ?? ctx.channelId;
         if (!channelId) return;
+        if (!phoenix.native) {
+            phoenix.ui.notify({ title: "ScrollTheConvo", body: NEEDS_NATIVE, durationMs: 10000 });
+            return;
+        }
         setStart({ channelId, messageId: ctx.messageId });
         phoenix.ui.toast('Now pick "Capture to here" on the last message');
     }
@@ -138,7 +144,7 @@ phoenix.ui.addMessageAction({
                 onPress: open
             });
         } catch (err) {
-            phoenix.log.error(err);
+            phoenix.log.error(String(err)); // an Error itself logs as {}
             phoenix.ui.notify({ title: "Capture failed", body: err instanceof Error ? err.message : String(err), durationMs: 10000 });
         } finally {
             dismiss();

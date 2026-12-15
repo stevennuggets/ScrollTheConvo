@@ -26,7 +26,9 @@ In Discord: Settings → Sunbird → Plugins → **+ URL**, then paste
 https://raw.githubusercontent.com/stevennuggets/ScrollTheConvo/sunbird/dist/scroll-the-convo.js
 ```
 
-Sunbird then asks to **allow native code**. Plugins can't write files on their own, so a small library ([`native/src/lib.rs`](native/src/lib.rs)) saves the file, downloads media with `curl`, and runs the browser. Sunbird checks it against the SHA-256 written in the plugin.
+Then **restart Discord** and pick **Allow Native Code** when Sunbird asks. The restart is needed because installing from a URL closes that question right away.
+
+Plugins can't write files on their own, so a small library ([`native/src/lib.rs`](native/src/lib.rs)) saves the file, downloads media with `curl`, and runs the browser. Sunbird checks it against the SHA-256 written in the plugin.
 
 The plugin reads the selected messages, the channel, and the server's role and channel names through Discord's API as you. It sends nothing.
 

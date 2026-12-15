@@ -1,5 +1,5 @@
 // @description Saves a range of messages as a PNG, JPG or HTML file
-// @version 0.1.0
+// @version 0.1.1
 // @author steven
 // @platform linux-x86_64
 // @permissions discord-read native
@@ -263,6 +263,7 @@ blockquote{margin:0;padding:0 0 0 12px;border-left:4px solid #4e5058}h1,h2,h3{ma
 
   // src/index.ts
   var MAX_MESSAGES = 1e3;
+  var NEEDS_NATIVE = `Restart Discord and pick "Allow Native Code" when Sunbird asks. Files can't be saved without it`;
   var settings = phoenix.settings.define({
     format: {
       type: "select",
@@ -323,7 +324,7 @@ blockquote{margin:0;padding:0 0 0 12px;border-left:4px solid #4e5058}h1,h2,h3{ma
     return messages;
   }
   async function capture(channelId, a, b) {
-    if (!phoenix.native) throw new Error("Allow native code for this plugin first, it's needed to save files");
+    if (!phoenix.native) throw new Error(NEEDS_NATIVE);
     const library = await phoenix.native.load("https://raw.githubusercontent.com/stevennuggets/ScrollTheConvo/sunbird/dist/libscrolltheconvo-linux-x86_64.so", "1a75869dc16c9eebe8f95f84a9a1da79bc85190be3b01ff1db773e9274d7f9e3");
     const [first, last] = [BigInt(a), BigInt(b)].sort((x, y) => x < y ? -1 : 1);
     const { format, media, folder } = settings;
@@ -355,6 +356,10 @@ blockquote{margin:0;padding:0 0 0 12px;border-left:4px solid #4e5058}h1,h2,h3{ma
     onPress(ctx) {
       const channelId = ctx.message?.channel_id ?? ctx.channelId;
       if (!channelId) return;
+      if (!phoenix.native) {
+        phoenix.ui.notify({ title: "ScrollTheConvo", body: NEEDS_NATIVE, durationMs: 1e4 });
+        return;
+      }
       setStart({ channelId, messageId: ctx.messageId });
       phoenix.ui.toast('Now pick "Capture to here" on the last message');
     }
@@ -377,7 +382,7 @@ blockquote{margin:0;padding:0 0 0 12px;border-left:4px solid #4e5058}h1,h2,h3{ma
           onPress: open
         });
       } catch (err) {
-        phoenix.log.error(err);
+        phoenix.log.error(String(err));
         phoenix.ui.notify({ title: "Capture failed", body: err instanceof Error ? err.message : String(err), durationMs: 1e4 });
       } finally {
         dismiss();
