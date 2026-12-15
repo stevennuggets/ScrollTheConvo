@@ -1,13 +1,41 @@
 /*
- * Vencord, a Discord client mod
- * Copyright (c) 2026 Vendicated and contributors
+ * ScrollTheConvo
+ * Copyright (c) 2026 the ScrollTheConvo authors
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import type { Message } from "@vencord/discord-types";
-import { ChannelStore, GuildRoleStore, GuildStore, IconUtils, MessageStore, moment, ReferencedMessageStore, UserStore } from "@webpack/common";
-
+import { isDiscordUrl } from "./hosts";
 import { esc, markdown } from "./markdown";
+
+type Message = Phoenix.Message;
+
+export interface Export {
+    channelId: string;
+    guildId?: string;
+    guildName?: string;
+    me?: string;
+    messages: Message[];
+    roles: Pick<Phoenix.Role, "id" | "name" | "color">[];
+    channels: Pick<Phoenix.Channel, "id" | "name">[];
+}
+
+const displayName = (u: Phoenix.User) => u.global_name ?? u.username;
+const hex = (color: number) => `#${color.toString(16).padStart(6, "0")}`;
+const avatar = (u: Phoenix.User) => u.avatar
+    ? `https://cdn.discordapp.com/avatars/${u.id}/${u.avatar}.webp?size=64`
+    : `https://cdn.discordapp.com/embed/avatars/${(BigInt(u.id) >> 22n) % 6n}.png`;
+
+// QuickJS has no Intl, so dates are formatted by hand, in local time
+const pad = (n: number) => String(n).padStart(2, "0");
+const date = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+
+const UNITS = [[31536000, "year"], [2592000, "month"], [86400, "day"], [3600, "hour"], [60, "minute"]] as const;
+export function duration(ms: number) {
+    const seconds = Math.round(Math.abs(ms) / 1000);
+    const [size, unit] = UNITS.find(([size]) => seconds >= size) ?? [1, "second"];
+    const n = Math.floor(seconds / size);
+    return `${n} ${unit}${n === 1 ? "" : "s"}`;
+}
 
 // System message icons from DiscordChatExporter (MIT, (c) Oleksii Holub); boost and missed call are ours
 const svg = (box: number, paths: string) => `<svg class="sysicon" viewBox="0 0 ${box} ${box}">${paths}</svg>`;
@@ -24,106 +52,97 @@ const ICONS = {
     boost: svg(18, '<path fill="#ff73fa" d="M9 0 2.5 4.5v9L9 18l6.5-4.5v-9zm0 3.6 3.6 2.5v5.8L9 14.4l-3.6-2.5V6.1z"/>')
 };
 
-export function buildHtml(channelId: string, firstId: string, lastId: string, assetDir: string) {
-    const all = MessageStore.getMessages(channelId)._array;
-    const i = all.findIndex(m => m.id === firstId), j = all.findIndex(m => m.id === lastId);
-    if (i < 0 || j < 0) throw new Error("Selected messages are not loaded");
-    const messages = all.slice(Math.min(i, j), Math.max(i, j) + 1);
+// assetDir: folder next to the page that media gets downloaded to. Without it, media stays online links
+export function buildHtml({ channelId, guildId = "@me", guildName, me, messages, roles, channels }: Export, assetDir?: string) {
+    const users = new Map<string, Phoenix.User>();
+    for (const m of messages)
+        for (const x of m.referenced_message ? [m, m.referenced_message] : [m])
+            for (const u of [x.author, ...x.mentions]) users.set(u.id, u);
 
-    // ref is the exact local path written into the HTML, so other media modes can swap it out
-    const assets: { url: string; file: string; ref: string; }[] = [];
+    const assets: { url: string; file: string; }[] = [];
     // Same URL, same file: avatars repeat on every message
     const refs = new Map<string, string>();
     const local = (url: string) => {
         let ref = refs.get(url);
         if (ref) return ref;
-        const file = `${assets.length}_${(new URL(url).pathname.split("/").pop() || "file").replace(/[^\w.-]/g, "_").slice(-80)}`;
-        ref = `${encodeURIComponent(assetDir)}/${encodeURIComponent(file)}`;
-        assets.push({ url, file, ref });
+        const file = `${assets.length}_${(url.split(/[?#]/)[0].split("/").pop() || "file").replace(/[^\w.-]/g, "_").slice(-80)}`;
+        ref = `${encodeURIComponent(assetDir!)}/${encodeURIComponent(file)}`;
+        assets.push({ url, file });
         refs.set(url, ref);
         return ref;
     };
     // Local copy first, the online URL if the download failed
-    const src = (rawUrl: string) => {
-        const url = new URL(rawUrl, location.href).href;
-        return `src="${esc(local(url))}" data-remote="${esc(url)}" onerror="this.onerror=null;this.src=this.dataset.remote"`;
-    };
+    const src = (url: string) => assetDir && isDiscordUrl(url)
+        ? `src="${esc(local(url))}" data-remote="${esc(url)}" onerror="this.onerror=null;this.src=this.dataset.remote"`
+        : `src="${esc(url)}"`;
 
     // Turns raw <@id>, <@&id>, <#id>, <:emoji:id>, <t:unix:style>, @everyone into HTML for markdown()
     const token = (raw: string, links: boolean) => {
         const tag = (label: string, href?: string, style = "") => links && href
             ? `<a class="mention" href="${href}" target="_blank"${style}>${esc(label)}</a>`
             : `<span class="mention"${style}>${esc(label)}</span>`;
+        const [, kind, id] = /^<(@!?|@&|#)(\d+)>$/.exec(raw) ?? [];
+        if (kind === "@&") {
+            const role = roles.find(r => r.id === id);
+            return tag(`@${role?.name ?? "unknown-role"}`, undefined, role?.color ? ` style="color:${hex(role.color)};background:${hex(role.color)}26"` : "");
+        }
+        if (kind === "#") return tag(`#${channels.find(c => c.id === id)?.name ?? "unknown-channel"}`, `https://discord.com/channels/${esc(guildId)}/${id}`);
+        if (kind) {
+            const u = users.get(id);
+            return tag(`@${u ? displayName(u) : id}`, `https://discord.com/users/${id}`);
+        }
         let m: RegExpExecArray | null;
-        if ((m = /^<@!?(\d+)>$/.exec(raw))) {
-            const u = UserStore.getUser(m[1]) as any;
-            return tag(`@${u?.globalName ?? u?.username ?? m[1]}`, `https://discord.com/users/${m[1]}`);
-        }
-        if ((m = /^<@&(\d+)>$/.exec(raw))) {
-            const role = GuildRoleStore.getRole(guildId, m[1]);
-            return tag(`@${role?.name ?? "unknown-role"}`, undefined, role?.colorString ? ` style="color:${esc(role.colorString)};background:${esc(role.colorString)}26"` : "");
-        }
-        if ((m = /^<#(\d+)>$/.exec(raw))) {
-            const c = ChannelStore.getChannel(m[1]);
-            return tag(`#${c?.name ?? "unknown-channel"}`, `https://discord.com/channels/${esc(c?.guild_id ?? "@me")}/${m[1]}`);
-        }
         if ((m = /^<(a?):(\w+):(\d+)>$/.exec(raw)))
             return `<img class="emoji" alt=":${m[2]}:" title=":${m[2]}:" src="https://cdn.discordapp.com/emojis/${m[3]}.${m[1] ? "gif" : "webp"}?size=48">`;
         if ((m = /^<t:(-?\d+)(?::(\w))?>$/.exec(raw))) {
-            const d = new Date(Number(m[1]) * 1000);
-            return `<span class="mention" title="${esc(d.toLocaleString())}">${esc(m[2] === "R" ? moment(d).fromNow() : d.toLocaleString())}</span>`;
+            const d = new Date(Number(m[1]) * 1000), ahead = d.getTime() - Date.now();
+            return `<span class="mention" title="${date(d)}">${m[2] !== "R" ? date(d) : ahead < 0 ? `${duration(ahead)} ago` : `in ${duration(ahead)}`}</span>`;
         }
         return tag(raw);
     };
-    const content = (text: unknown, links = true) => markdown(String(text ?? ""), raw => token(raw, links), links);
+    const content = (text: string, links = true) => markdown(text, raw => token(raw, links), links);
 
-    const media = (url: string, type = "") =>
-        type.startsWith("video/") ? `<video controls preload="metadata" ${src(url)}></video>`
+    const media = (a: Phoenix.Attachment) => {
+        const url = a.proxy_url || a.url, type = a.content_type ?? "";
+        return type.startsWith("video/") ? `<video controls preload="metadata" ${src(url)}></video>`
             : type.startsWith("audio/") ? `<audio controls ${src(url)}></audio>`
                 : type.startsWith("image/") ? `<a href="${esc(url)}" target="_blank"><img class="media" ${src(url)}></a>`
-                    : `<a class="file" href="${esc(url)}" target="_blank">${esc(decodeURIComponent(url.split("?")[0].split("/").pop() ?? url))}</a>`;
+                    : `<a class="file" href="${esc(url)}" target="_blank">${esc(a.filename)}</a>`;
+    };
 
-    const embed = (e: Message["embeds"][number]) => {
-        if (e.type === "gifv" && e.video) return `<video autoplay loop muted ${src(e.video.proxyURL ?? e.video.url)}></video>`;
-        if (e.video?.proxyURL) return `<video controls preload="metadata" ${src(e.video.proxyURL)}></video>`;
+    const embed = (e: Phoenix.Embed) => {
+        if (e.type === "gifv" && e.video) return `<video autoplay loop muted ${src(e.video.proxy_url ?? e.video.url)}></video>`;
+        if (e.video?.proxy_url) return `<video controls preload="metadata" ${src(e.video.proxy_url)}></video>`;
         const img = e.image ?? e.thumbnail;
-        return `<div class="embed" style="border-color:${esc(typeof e.color === "number" ? `#${(e.color as number).toString(16).padStart(6, "0")}` : e.color || "#1e1f22")}">
-            ${e.provider ? `<div class="sub">${esc(e.provider.name)}</div>` : ""}
+        return `<div class="embed" style="border-color:${e.color == null ? "#1e1f22" : hex(e.color)}">
+            ${e.provider?.name ? `<div class="sub">${esc(e.provider.name)}</div>` : ""}
             ${e.author ? `<div>${e.author.url ? `<a href="${esc(e.author.url)}" target="_blank">${esc(e.author.name)}</a>` : esc(e.author.name)}</div>` : ""}
-            ${e.rawTitle ? `<div class="title">${e.url ? `<a href="${esc(e.url)}" target="_blank">${esc(e.rawTitle)}</a>` : esc(e.rawTitle)}</div>` : ""}
-            ${e.rawDescription ? `<div>${content(e.rawDescription)}</div>` : ""}
-            ${img ? `<a href="${esc(e.url || img.url)}" target="_blank"><img class="media" ${src(img.proxyURL ?? img.url)}></a>` : ""}
+            ${e.title ? `<div class="title">${e.url ? `<a href="${esc(e.url)}" target="_blank">${esc(e.title)}</a>` : esc(e.title)}</div>` : ""}
+            ${e.description ? `<div>${content(e.description)}</div>` : ""}
+            ${img ? `<a href="${esc(e.url || img.url)}" target="_blank"><img class="media" ${src(img.proxy_url ?? img.url)}></a>` : ""}
         </div>`;
     };
 
-    const name = (m: Message) => esc((m.author as any).globalName ?? m.author.username);
-    const time = (m: Message) => `<span class="sub">${esc(new Date(m.timestamp as any).toLocaleString())}</span>`;
-    const me = UserStore.getCurrentUser()?.id;
-    const user = (id?: string) => {
-        const u = id ? UserStore.getUser(id) : null;
-        return `<b>${u ? esc((u as any).globalName ?? u.username) : "someone"}</b>`;
-    };
+    const name = (m: Message) => esc(displayName(m.author));
+    const time = (m: Message) => `<span class="sub">${date(new Date(m.timestamp))}</span>`;
     // Jump within the export when the message is in it, otherwise open it in Discord
     const exported = new Set(messages.map(m => m.id));
-    const guildId = ChannelStore.getChannel(channelId)?.guild_id ?? "@me";
     const link = (id: string) => exported.has(id) ? `#m-${esc(id)}` : `https://discord.com/channels/${esc(guildId)}/${esc(channelId)}/${esc(id)}" target="_blank`;
     const jump = (id: string | undefined, text: string) => id ? `<a href="${link(id)}">${text}</a>` : text;
 
     // Texts and icons for system messages ported from DiscordChatExporter (MIT, (c) Oleksii Holub); calls, boosts and follows added
     const system = (m: Message): [keyof typeof ICONS, string, string?] | null => {
         const who = `<b>${name(m)}</b>`;
-        const ref = m.messageReference?.message_id;
-        const mentioned = m.mentions?.[0];
-        switch (m.type as number) {
-            case 1: return ["join", mentioned ? `${who} added ${user(mentioned)} to the group.` : `${who} added a recipient.`];
-            case 2: return ["leave", !mentioned ? `${who} removed a recipient.`
-                : mentioned === m.author.id ? `${who} left the group.` : `${who} removed ${user(mentioned)} from the group.`];
+        const ref = m.message_reference?.message_id;
+        const mentioned = m.mentions[0];
+        const whom = mentioned ? `<b>${esc(displayName(mentioned))}</b>` : "a recipient";
+        switch (m.type) {
+            case 1: return ["join", `${who} added ${whom} to the group.`];
+            case 2: return ["leave", mentioned?.id === m.author.id ? `${who} left the group.` : `${who} removed ${whom} from the group.`];
             case 3: {
-                const { endedTimestamp, participants = [] } = m.call ?? {};
-                const lasted = endedTimestamp
-                    ? ` that lasted ${esc(moment.duration(new Date(endedTimestamp as any).getTime() - new Date(m.timestamp as any).getTime()).humanize())}`
-                    : "";
-                return participants.includes(me)
+                const ended = m.call?.ended_timestamp;
+                const lasted = ended ? ` that lasted ${duration(new Date(ended).getTime() - new Date(m.timestamp).getTime())}` : "";
+                return me && m.call?.participants.includes(me)
                     ? ["call", `${who} started a call${lasted}.`]
                     : ["missedCall", `You missed a call from ${who}${lasted}.`];
             }
@@ -133,8 +152,7 @@ export function buildHtml(channelId: string, firstId: string, lastId: string, as
             case 7: return ["join", `${who} joined the server.`];
             case 8: case 9: case 10: case 11: {
                 const times = Number(m.content) > 1 ? ` <b>${Number(m.content)} times</b>` : "";
-                const guild = GuildStore.getGuild(ChannelStore.getChannel(channelId)?.guild_id)?.name ?? "The server";
-                const level = (m.type as number) > 8 ? ` <b>${esc(guild)}</b> has achieved <b>Level ${(m.type as number) - 8}!</b>` : "";
+                const level = m.type > 8 ? ` <b>${esc(guildName ?? "The server")}</b> has achieved <b>Level ${m.type - 8}!</b>` : "";
                 return ["boost", `${who} just boosted the server${times}!${level}`];
             }
             case 12: return ["join", `${who} has added <b>${esc(m.content)}</b> to this channel. Its most important updates will show up here.`];
@@ -142,14 +160,14 @@ export function buildHtml(channelId: string, firstId: string, lastId: string, as
             case 46: {
                 // Field names from DiscordChatExporter's PollResultEmbedProjection
                 const fields = m.embeds.flatMap(e => e.fields ?? []);
-                const field = (key: string) => fields.find(f => f.rawName === key)?.rawValue;
+                const field = (key: string) => fields.find(f => f.name === key)?.value;
                 const question = field("poll_question_text");
                 const total = Number(field("total_votes") ?? 0), winnerVotes = Number(field("victor_answer_votes") ?? 0);
                 const winner = field("victor_answer_id") != null;
-                const emoji = pollEmoji({ id: field("victor_answer_emoji_id"), name: field("victor_answer_emoji_name"), animated: field("victor_answer_emoji_animated") === "true" });
+                const icon = emoji({ id: field("victor_answer_emoji_id"), name: field("victor_answer_emoji_name"), animated: field("victor_answer_emoji_animated") === "true" });
                 const card = `<div class="poll-result">
                     <div>
-                        <div class="title">${winner ? `${emoji} ${esc(field("victor_answer_text"))} <span class="win">✓</span>` : "Poll closed"}</div>
+                        <div class="title">${winner ? `${icon} ${esc(field("victor_answer_text"))} <span class="win">✓</span>` : "Poll closed"}</div>
                         <div class="sub">${winner ? `Winning answer · ${total ? Math.round(winnerVotes / total * 100) : 0}%` : `${total} vote${total === 1 ? "" : "s"}`}</div>
                     </div>
                     ${ref ? `<a class="btn" href="${link(ref)}">View Poll</a>` : ""}
@@ -161,54 +179,51 @@ export function buildHtml(channelId: string, firstId: string, lastId: string, as
     };
 
     const reply = (m: Message) => {
-        if ((m.type as number) !== 19 || !m.messageReference) return "";
-        const { channel_id, message_id } = m.messageReference;
-        // Older replied-to messages aren't in MessageStore, Discord keeps them in ReferencedMessageStore
-        const r = MessageStore.getMessage(channel_id, message_id) ?? ReferencedMessageStore.getMessageByReference(m.messageReference)?.message;
-        if (!r) return `<div class="reply sub">${jump(message_id, "Original message was deleted or isn't loaded")}</div>`;
-        const preview = content(String(r.content ?? "").replace(/\n/g, " ").slice(0, 120), false) || "<i>Click to see attachment</i>";
-        return `<div class="reply"><img class="ravatar" ${src(IconUtils.getUserAvatarURL(r.author, false, 32))}><b>${name(r)}</b> ${jump(r.id, preview)}</div>`;
+        if (m.type !== 19) return "";
+        const r = m.referenced_message;
+        if (!r) return '<div class="reply sub">Original message was deleted</div>';
+        const preview = content(r.content.replace(/\n/g, " ").slice(0, 120), false) || "<i>Click to see attachment</i>";
+        return `<div class="reply"><img class="ravatar" ${src(avatar(r.author))}><b>${name(r)}</b> ${jump(r.id, preview)}</div>`;
     };
 
-    const pollEmoji = (e?: { id?: string | null; name?: string; animated?: boolean; }) => !e ? ""
+    const emoji = (e?: { id?: string | null; name?: string | null; animated?: boolean; }) => !e ? ""
         : e.id ? `<img class="emoji" src="https://cdn.discordapp.com/emojis/${esc(e.id)}.${e.animated ? "gif" : "webp"}?size=48">`
-            : esc(e.name ?? "");
-    const poll = (m: Message) => {
-        const p = m.poll as any;
+            : esc(e.name);
+    const poll = (p?: Phoenix.Poll) => {
         if (!p) return "";
-        // Counts come from the API shape (results.answer_counts) or, in Discord's client, vote "reactions" keyed by answer id
-        const votes = (id: number) => p.results?.answer_counts?.find((c: any) => c.id === id)?.count
-            ?? (m as any).reactions?.find((r: any) => !r.emoji?.id && r.emoji?.name === String(id))?.count ?? 0;
-        const counts = p.answers.map((a: any) => votes(a.answer_id));
-        const total = counts.reduce((x: number, y: number) => x + y, 0);
+        const counts = p.answers.map(a => p.results?.answer_counts.find(c => c.id === a.answer_id)?.count ?? 0);
+        const total = counts.reduce((x, y) => x + y, 0);
+        const percent = (n: number) => total ? Math.round(n / total * 100) : 0;
         const expiry = p.expiry ? new Date(p.expiry) : null;
-        const status = !expiry ? "" : expiry.getTime() < Date.now() ? " · Poll closed" : ` · Ends ${esc(expiry.toLocaleString())}`;
+        const status = !expiry ? "" : expiry.getTime() < Date.now() ? " · Poll closed" : ` · Ends ${date(expiry)}`;
         return `<div class="poll">
-            <div class="title">${esc(p.question?.text)}</div>
+            <div class="title">${esc(p.question.text)}</div>
             <div class="sub">${p.allow_multiselect ? "Select one or more answers" : "Select one answer"}</div>
-            ${p.answers.map((a: any, i: number) => `
+            ${p.answers.map((a, i) => `
             <div class="answer">
-                <div class="bar" style="width:${total ? Math.round(counts[i] / total * 100) : 0}%"></div>
-                <span>${pollEmoji(a.poll_media?.emoji)} ${esc(a.poll_media?.text)}</span>
-                <span class="sub">${counts[i]} vote${counts[i] === 1 ? "" : "s"} · ${total ? Math.round(counts[i] / total * 100) : 0}%</span>
+                <div class="bar" style="width:${percent(counts[i])}%"></div>
+                <span>${emoji(a.poll_media.emoji)} ${esc(a.poll_media.text)}</span>
+                <span class="sub">${counts[i]} vote${counts[i] === 1 ? "" : "s"} · ${percent(counts[i])}%</span>
             </div>`).join("")}
             <div class="sub">${total} vote${total === 1 ? "" : "s"}${status}</div>
         </div>`;
     };
 
     // Format 3 is Lottie (vector animation JSON), which needs a player library, so it gets a placeholder
-    const stickers = (m: Message) => (m.stickerItems ?? []).map(st => (st.format_type as number) === 3
+    const sticker = (st: Phoenix.StickerItem) => st.format_type === 3
         ? `<div class="sticker-lottie" title="${esc(st.name)}">Sticker: ${esc(st.name)}</div>`
-        : `<img class="sticker" alt="${esc(st.name)}" title="${esc(st.name)}" ${src(`https://media.discordapp.net/stickers/${st.id}.${(st.format_type as number) === 4 ? "gif" : "png"}?size=160`)}>`
-    ).join("");
+        : `<img class="sticker" alt="${esc(st.name)}" title="${esc(st.name)}" ${src(`https://media.discordapp.net/stickers/${st.id}.${st.format_type === 4 ? "gif" : "png"}?size=160`)}>`;
 
-    const reactions = (m: Message) => {
-        const answerIds = new Set(((m.poll as any)?.answers ?? []).map((a: any) => String(a.answer_id)));
-        // Poll votes live in reactions too, keyed by answer id without an emoji id
-        const list = ((m as any).reactions ?? []).filter((r: any) => r.emoji?.id || !answerIds.has(r.emoji?.name));
-        if (!list.length) return "";
-        return `<div class="reactions">${list.map((r: any) => `<span class="reaction${r.me ? " me" : ""}" title=":${esc(r.emoji?.name)}:">${pollEmoji(r.emoji)} ${esc(r.count)}</span>`).join("")}</div>`;
-    };
+    const reactions = (list: Phoenix.Reaction[] = []) => list.length
+        ? `<div class="reactions">${list.map(r => `<span class="reaction${r.me ? " me" : ""}" title=":${esc(r.emoji.name)}:">${emoji(r.emoji)} ${r.count}</span>`).join("")}</div>`
+        : "";
+
+    // What a message and a forwarded copy of one have in common
+    const contents = (m: Pick<Message, "content" | "embeds" | "attachments" | "sticker_items">) => `
+                ${m.embeds.length && /^https?:\/\/\S+$/.test(m.content.trim()) ? "" : `<div>${content(m.content)}</div>`}
+                ${(m.sticker_items ?? []).map(sticker).join("")}
+                ${m.attachments.map(media).join("")}
+                ${m.embeds.map(embed).join("")}`;
 
     const body = messages.map(m => {
         const sys = system(m);
@@ -219,16 +234,14 @@ export function buildHtml(channelId: string, firstId: string, lastId: string, as
         </div>`;
         return `
         <div class="msg" id="m-${esc(m.id)}">
-            <img class="avatar" ${src(IconUtils.getUserAvatarURL(m.author, true, 64))}>
+            <img class="avatar" ${src(avatar(m.author))}>
             <div>
                 ${reply(m)}
                 <div><b>${name(m)}</b> ${time(m)}</div>
-                ${m.embeds.length && /^https?:\/\/\S+$/.test(m.content.trim()) ? "" : `<div>${content(m.content)}</div>`}
-                ${poll(m)}
-                ${stickers(m)}
-                ${m.attachments.map(a => media(a.proxy_url || a.url, a.content_type)).join("")}
-                ${m.embeds.filter(e => e.type !== "poll_result").map(embed).join("")}
-                ${reactions(m)}
+                ${contents(m)}
+                ${(m.message_snapshots ?? []).map(f => `<div class="sub">Forwarded</div><blockquote>${contents(f.message)}</blockquote>`).join("")}
+                ${poll(m.poll)}
+                ${reactions(m.reactions)}
             </div>
         </div>`;
     }).join("");

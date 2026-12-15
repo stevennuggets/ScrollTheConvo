@@ -1,6 +1,6 @@
 /*
- * Vencord, a Discord client mod
- * Copyright (c) 2026 Vendicated and contributors
+ * ScrollTheConvo
+ * Copyright (c) 2026 the ScrollTheConvo authors
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 

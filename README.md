@@ -1,96 +1,49 @@
-# ScrollTheConvo
+# ScrollTheConvo for Sunbird
 
-A [Vencord](https://github.com/Vendicated/Vencord) / [Vesktop](https://github.com/Vencord/Vesktop) plugin that screenshots a range of Discord messages, from one message to another, even when the range is longer than the screen.
+A [Sunbird](https://github.com/sunbird-tools/sunbird) plugin that saves a range of Discord messages, from one message to another, as a PNG, JPG or HTML file. The Vencord / Vesktop version is on the [`main`](https://github.com/stevennuggets/ScrollTheConvo/tree/main) branch.
 
-Press the hotkey, click the first message, click the last one. A see-through box shows what's selected, and a progress bar shows capturing, encoding and downloads (Esc cancels).
+> **Experimental**, and x86-64 Linux only for now.
 
-## Demo
+## Use
 
-Selecting a range of messages:
+1. Open the menu of the first message and pick **Capture from here**.
+2. Open the menu of the last message and pick **Capture to here**.
 
-<img src="docs/screenshotting.gif" alt="Selecting messages with the hotkey" width="600">
-
-The result as a scrolling video:
-
-<img src="docs/result.gif" alt="Video result scrolling through the selection" width="600">
-
-The same selection as one stitched PNG:
-
-<img src="docs/image-result.png" alt="Stitched PNG of the whole selection" width="300">
-
-Settings:
-
-<img src="docs/settings.gif" alt="Plugin settings" width="420">
+The file goes to your Pictures folder unless you set another one. Press Open on the notification to see it.
 
 ## Formats
 
-- **PNG / JPG**: one tall image, stitched from scrolling captures. Can also be copied to the clipboard.
-- **WebM / MP4**: a video that scrolls through the selection. Encoded with WebCodecs, so files have a proper length and seek index. Codec (VP9, VP8, AV1, H.264, HEVC), encoder (GPU or CPU), bitrate, frame rate, keyframe spacing and scroll speed are configurable.
-- **HTML (experimental)**: a Discord-style page in the spirit of [DiscordChatExporter](https://github.com/Tyrrrz/DiscordChatExporter). Links and mentions are clickable, videos play, and it renders Discord markdown, replies, reactions, polls and poll results, stickers, embeds, and system messages (joins, pins, boosts, calls…). Media can be downloaded next to the page, embedded in it, or left as online links.
+- **PNG / JPG**: one tall image. It is drawn from the messages in a Discord-like style, so it's not a copy of your screen and doesn't follow your theme. Needs Chromium, Chrome, Brave or Edge installed.
+- **HTML**: a page with clickable links and mentions and playable videos. Media is downloaded next to it or left as online links.
 
-Files are saved to your Pictures folder unless you choose another one.
+Both show markdown, replies, forwards, reactions, polls, stickers, embeds and system messages. A capture holds up to 1000 messages, and an image up to 32000 px.
 
 ## Install
 
-### Automatic (experimental; Windows, macOS, Linux)
+In Discord: Settings → Sunbird → Plugins → **+ URL**, then paste
 
-> **Experimental:** the installer has only been tested on Linux so far. If it fails on your system, use the manual steps below and [open an issue](https://github.com/stevennuggets/ScrollTheConvo/issues).
+```
+https://raw.githubusercontent.com/stevennuggets/ScrollTheConvo/sunbird/dist/scroll-the-convo.js
+```
 
-Needs [git](https://git-scm.com) and [Node.js 18+](https://nodejs.org). **Close Vesktop first.**
+Sunbird then asks to **allow native code**. Plugins can't write files on their own, so a small library ([`native/src/lib.rs`](native/src/lib.rs)) saves the file, downloads media with `curl`, and runs the browser. Sunbird checks it against the SHA-256 written in the plugin.
 
-Linux / macOS:
+The plugin reads the selected messages, the channel, and the server's role and channel names through Discord's API as you. It sends nothing.
+
+## Build
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/stevennuggets/ScrollTheConvo/main/install.sh | sh
+./build.sh      # needs Rust and Node.js, writes dist/
+node test.mjs   # tests the built plugin
+cargo test --manifest-path native/Cargo.toml
 ```
 
-Windows (PowerShell):
-
-```powershell
-irm https://raw.githubusercontent.com/stevennuggets/ScrollTheConvo/main/install.ps1 | iex
-```
-
-The installer clones and builds Vencord in `~/Vencord` with the latest version of the plugin (the newest release, or `main` if there is none), then points Vesktop at that build and enables the plugin (backing up Vesktop's settings as `.bak`). Run it again to update. Use `--dir <folder>` for another location, e.g. `sh install.sh --dir ~/src/Vencord` from a clone of this repo.
-
-For the Discord desktop app instead of Vesktop, run `npx pnpm@10 inject` in the Vencord folder afterwards.
-
-### Manual
-
-The plugin needs a Vencord build from source, since it uses a native (Electron main process) part. It only works in the desktop app (Vesktop, or Discord desktop with Vencord), not in the browser extension.
-
-```sh
-git clone https://github.com/Vendicated/Vencord
-cd Vencord
-pnpm install
-mkdir -p src/userplugins
-cp -r /path/to/ScrollTheConvo/scrollTheConvo.desktop src/userplugins/
-pnpm build
-```
-
-In Vesktop, open **Settings → Vesktop Settings → Vencord Location**, pick `Vencord/dist`, and restart. Then enable **ScrollTheConvo** in **Settings → Vencord → Plugins**.
-
-Copy the folder rather than symlinking it: Vencord's import aliases don't resolve through a symlink.
-
-## Settings
-
-- Hotkey (key recorder), format, save folder, clipboard copy, padding around the selection.
-- Selection box: animations, fill and border colors (with presets for dark and light themes), opacity, border width and corner roundness.
-- Video (shown for WebM/MP4): codec, encoder, bitrate, frame rate, keyframe spacing, scroll speed.
-- HTML (shown for HTML): where media is kept, and an optional "Discord HTML exports" subfolder.
-
-## Tests
-
-```sh
-node test.mjs
-```
-
-Covers the Discord markdown to HTML converter used by HTML exports (needs Node 22.6+ for TypeScript type stripping).
+Commit `dist/` after building: the plugin loads the library from this branch, pinned by its hash. Raise `@version` in `build.sh` with every change.
 
 ## Credits
 
-- System message wording and icons adapted from [DiscordChatExporter](https://github.com/Tyrrrz/DiscordChatExporter) (MIT, © Oleksii Holub).
-- [webm-muxer](https://github.com/Vanilagy/webm-muxer) and [mp4-muxer](https://github.com/Vanilagy/mp4-muxer) (MIT, © Vanilagy) are vendored in `scrollTheConvo.desktop/vendor/`.
+System message texts and icons come from [DiscordChatExporter](https://github.com/Tyrrrz/DiscordChatExporter) (MIT, © Oleksii Holub).
 
 ## License
 
-GPL-3.0-or-later, like Vencord.
+GPL-3.0-or-later, see [LICENSE](LICENSE).
