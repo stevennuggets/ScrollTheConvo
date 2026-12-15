@@ -1,6 +1,7 @@
 // Run: node test.mjs
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import vm from "node:vm";
 import { isDiscordUrl } from "./src/hosts.ts";
 import { markdown } from "./src/markdown.ts";
@@ -31,8 +32,16 @@ assert.ok(!isDiscordUrl("https://cdn.discordapp.com.evil.net/a.png"));
 assert.ok(!isDiscordUrl("http://cdn.discordapp.com/a.png"));
 console.log("hosts ok");
 
+const cache = new DatabaseSync(":memory:");
+for (const table of ["guilds", "channels"]) cache.exec(`CREATE TABLE ${table} (k TEXT PRIMARY KEY NOT NULL, v BLOB NOT NULL) WITHOUT ROWID`);
+const put = (table, k, v) => cache.prepare(`INSERT INTO ${table} VALUES (?, ?)`).run(k, Buffer.from(JSON.stringify(v)));
+const key = id => id.padStart(20, "0");
+put("guilds", key("6"), { properties: { name: "Guild" }, roles: [{ id: "7", name: "mods", color: 0xff0000 }] });
+put("channels", `${key("6")}:${key("5")}`, { id: "5", guild_id: "6", name: "here" });
+put("channels", `${key("6")}:${key("8")}`, { id: "8", guild_id: "6", name: "general" });
+
 // Runs the built plugin against a fake Discord: pick two messages, look at what reaches the native library
-async function capture(messages, from, to, values = {}, allowed = true) {
+async function capture(messages, from, to, values = {}, { allowed = true, refuse = false } = {}) {
     const actions = {}, notes = [], calls = [];
     let job;
     const phoenix = {
@@ -43,21 +52,24 @@ async function capture(messages, from, to, values = {}, allowed = true) {
             notify: n => (notes.push(n), () => { }),
             toast() { }
         },
-        log: { error() { } },
+        log: { error() { }, warn: text => assert.fail(text) },
         sleep: async () => { },
         native: {
             load: async (url, sha256) => (assert.match(sha256, /^[0-9a-f]{64}$/), 1),
             call: (_, name, arg) => name === "stc_start" ? void (job = arg) : "done\t/pictures/x\t0"
         },
+        stores: {
+            // A real SQLite, so the queries themselves are tested
+            sql: async (query, ...args) => cache.prepare(query).all(...args)
+        },
         discord: {
-            me: async () => ({ id: "1" }),
+            me: async () => ({ id: "1", username: "ann" }),
             get: async path => {
                 calls.push(path);
                 const after = /messages\?limit=100&after=(\d+)/.exec(path);
-                const body = after ? messages.filter(m => BigInt(m.id) > BigInt(after[1])).slice(0, 100).reverse()
-                    : path === "/channels/5" ? { id: "5", guild_id: "6" }
-                        : path === "/guilds/6" ? { name: "Guild", roles: [{ id: "7", name: "mods", color: 0xff0000 }] }
-                            : [{ id: "8", name: "general" }];
+                if (refuse) return { ok: false, status: 403, text: () => '{"message": "Missing Access"}' };
+                assert.ok(after, `unexpected request ${path}`);
+                const body = messages.filter(m => BigInt(m.id) > BigInt(after[1])).slice(0, 100).reverse();
                 return { ok: true, status: 200, json: () => body };
             }
         }
@@ -103,7 +115,8 @@ assert.match(notes.at(-1).body, /Saved to \/pictures\/x$/);
 assert.ok((await capture(rich, "1", "6")).job.split("\n")[3] === "");
 assert.match((await capture(Array.from({ length: 1200 }, (_, i) => message(i + 1)), "1", "1200")).notes.at(-1).body, /more than 1000/);
 // Without native code it says what to do before anything is picked or fetched
-const refused = await capture(rich, "1", "6", {}, false);
+const refused = await capture(rich, "1", "6", {}, { allowed: false });
 assert.match(refused.notes[0].body, /Restart Discord/);
 assert.equal(refused.calls.length, 0);
+assert.match((await capture(rich, "1", "6", {}, { refuse: true })).notes.at(-1).body, /using the account ann,/);
 console.log("plugin ok");

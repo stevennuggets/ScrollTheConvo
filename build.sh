@@ -12,8 +12,8 @@ npx -y esbuild@0.28.2 src/index.ts --bundle --format=iife --target=es2023 --char
     --define:LIBRARY_URL='"https://raw.githubusercontent.com/stevennuggets/ScrollTheConvo/sunbird/dist/libscrolltheconvo-linux-x86_64.so"' \
     --define:LIBRARY_SHA256="\"$sha256\"" \
     --banner:js="// @description Saves a range of messages as a PNG, JPG or HTML file
-// @version 0.1.1
+// @version 0.1.3
 // @author steven
 // @platform linux-x86_64
-// @permissions discord-read native" \
+// @permissions discord-read gateway native" \
     --outfile=dist/scroll-the-convo.js

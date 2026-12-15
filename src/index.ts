@@ -58,16 +58,39 @@ function setStart(next: typeof start) {
     if (next) marker.update?.(next.messageId);
 }
 
-async function get<T>(path: string): Promise<T> {
-    const res = await phoenix.discord.get(path);
-    if (!res.ok) throw new Error(`Discord answered ${res.status}`);
-    return res.json<T>();
+// Discord's own cache keys channels as <guild>:<channel>, each padded to 20 digits
+const key = (id: string) => id.padStart(20, "0");
+
+/** Server, role and channel names from Discord's cache, so only the messages are requested from Discord. */
+async function fetchNames(channelId: string) {
+    const [channel] = await phoenix.stores.sql<{ guild: string | null; }>(
+        "SELECT json_extract(CAST(v AS TEXT), '$.guild_id') AS guild FROM channels WHERE k LIKE ? LIMIT 1", `%:${key(channelId)}`);
+    let guildId = channel?.guild ?? undefined;
+    if (!channel) { // threads aren't in the cache
+        const res = await phoenix.discord.get(`/channels/${channelId}`);
+        if (res.ok) guildId = res.json<Phoenix.Channel>().guild_id;
+    }
+    if (!guildId) return { roles: [], channels: [] };
+    const [guild] = await phoenix.stores.sql<{ name: string; roles: string | null; }>(
+        "SELECT json_extract(CAST(v AS TEXT), '$.properties.name') AS name, json_extract(CAST(v AS TEXT), '$.roles') AS roles FROM guilds WHERE k = ?", key(guildId));
+    const channels = await phoenix.stores.sql<{ id: string; name: string; }>(
+        "SELECT json_extract(CAST(v AS TEXT), '$.id') AS id, json_extract(CAST(v AS TEXT), '$.name') AS name FROM channels WHERE k LIKE ?", `${key(guildId)}:%`);
+    // Discord keeps a server's roles as a list or by id
+    const roles = Object.values<Phoenix.Role>(JSON.parse(guild?.roles ?? "[]"));
+    return { guildId, guildName: guild?.name, roles, channels };
 }
 
 async function fetchMessages(channelId: string, first: bigint, last: bigint) {
     const messages: Phoenix.Message[] = [];
     for (let after = first - 1n; after < last;) {
-        const page = await get<Phoenix.Message[]>(`/channels/${channelId}/messages?limit=100&after=${after}`);
+        const res = await phoenix.discord.get(`/channels/${channelId}/messages?limit=100&after=${after}`);
+        if (res.status === 403) {
+            // Sunbird sends as the account in Discord's session.json, which isn't always the one on screen
+            const me = await phoenix.discord.me();
+            throw new Error(`Sunbird is using the account ${me?.username ?? "(unknown)"}, which can't read this channel. If that's not the account you're looking at, switch to the other account in Discord and back`);
+        }
+        if (!res.ok) throw new Error(`Discord refused to send the messages: ${res.status} ${res.text().slice(0, 200)}`);
+        const page = res.json<Phoenix.Message[]>();
         page.sort((a, b) => BigInt(a.id) < BigInt(b.id) ? -1 : 1); // Discord sends newest first
         messages.push(...page.filter(m => BigInt(m.id) <= last));
         if (messages.length > MAX_MESSAGES) throw new Error(`That's more than ${MAX_MESSAGES} messages. Select fewer`);
@@ -86,14 +109,15 @@ async function capture(channelId: string, a: string, b: string) {
     const [first, last] = [BigInt(a), BigInt(b)].sort((x, y) => x < y ? -1 : 1);
     const { format, media, folder } = settings;
     const messages = await fetchMessages(channelId, first, last);
-    const { guild_id: guildId } = await get<Phoenix.Channel>(`/channels/${channelId}`);
-    const guild = guildId ? await get<{ name: string; roles: Phoenix.Role[]; }>(`/guilds/${guildId}`) : null;
-    const channels = guildId ? await get<Phoenix.Channel[]>(`/guilds/${guildId}/channels`) : [];
+    const names = await fetchNames(channelId).catch(err => {
+        phoenix.log.warn(`Saving without server, role and channel names: ${err}`);
+        return { roles: [], channels: [] };
+    });
     const me = await phoenix.discord.me();
 
     const name = `discord-${channelId}-${new Date().toISOString().replace(/[:.]/g, "-")}`;
     const { html, assets } = buildHtml(
-        { channelId, guildId, guildName: guild?.name, me: me?.id, messages, roles: guild?.roles ?? [], channels },
+        { channelId, me: me?.id, messages, ...names },
         format === "html" && media === "folder" ? `${name}_files` : undefined
     );
 
